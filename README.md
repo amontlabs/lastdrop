@@ -44,6 +44,12 @@ https://github.com/user-attachments/assets/cf7e7f33-c58a-4633-a22e-8449d3a87664
 - **Stats.** Tokens, API prices and agents by day, project, account and model, across Claude Code, Codex and
   Antigravity.
 
+> [!WARNING]
+> **We recommend not using Antigravity agents.** As of November 28, 2026, Google allows a personal Google sign-in for Antigravity only in
+> your own interactive sessions. Using it for subagents or as a judge model, as lastdrop does, isn't covered,
+> and Google may suspend the account.
+> [Google's answer](https://github.com/google-antigravity/antigravity-cli/issues/1493)
+
 ## Install
 
 You need macOS 15 or later. The agent features need [Claude Code](https://docs.anthropic.com/en/docs/claude-code), on its own or
