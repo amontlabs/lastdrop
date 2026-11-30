@@ -123,6 +123,8 @@ struct UsageSnapshot: Hashable, Sendable, Codable {
     var expiring: [ExpiringCredit] = []
     /// The account has a Console sign-in, so its API credits are read.
     var consoleSignedIn = false
+    /// The Console organizations whose credits were read.
+    var consoleOrganizations: [String] = []
     /// Why the Console's API credits couldn't be read ("Console sign-in expired…"); nil when they were.
     var consoleProblem: String?
     var fetchedAt: Date = .now

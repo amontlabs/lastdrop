@@ -438,7 +438,7 @@ private struct AccountDetail: View {
                     if let problem = snapshot.consoleProblem {
                         Text(problem).font(.caption).foregroundStyle(.orange)
                     } else if snapshot.consoleSignedIn && !expiring.contains(where: \.inConsole) {
-                        Caption("No API credits in the Console right now.")
+                        Caption(Self.noCredits(snapshot.consoleOrganizations))
                     }
                 }
                 if !snapshot.keys.isEmpty {
@@ -450,6 +450,14 @@ private struct AccountDetail: View {
         }
         .padding(12)
         .frame(width: 260)
+    }
+}
+
+extension AccountDetail {
+    /// "No API credits in “Mine”. Claim your plan's in claude.ai: Settings → Billing → API credits."
+    static func noCredits(_ organizations: [String]) -> String {
+        let place = organizations.isEmpty ? "the Console" : organizations.map { "“\($0)”" }.joined(separator: " or ")
+        return "No API credits in \(place). Claim your plan's in claude.ai: Settings → Billing → API credits."
     }
 }
 

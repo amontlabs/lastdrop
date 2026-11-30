@@ -17,6 +17,8 @@ enum ConsoleCredits {
 
     struct Reading: Sendable {
         var credits: [ExpiringCredit]
+        /// The names of the organizations whose credits were read, to say where none were found.
+        var organizations: [String] = []
         /// Why they couldn't be read, for the panel.
         var problem: String?
     }
@@ -31,7 +33,7 @@ enum ConsoleCredits {
         let digest = SHA256.hash(data: Data(session.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
         return await cache.value("\(accountKey)|\(digest)") {
             do {
-                return Reading(credits: try await fetch(session: session))
+                return try await fetch(session: session)
             } catch ProviderError.unauthorized(let message) {
                 return Reading(credits: [], problem: message)
             }
@@ -68,24 +70,23 @@ enum ConsoleCredits {
         return organizations(from: root)
     }
 
-    static func fetch(session: String, now: Date = .now) async throws -> [ExpiringCredit] {
+    static func fetch(session: String, now: Date = .now) async throws -> Reading {
         let orgs = chosen(try await organizations(session: session))
-        var credits: [ExpiringCredit] = []
+        var reading = Reading(credits: [])
         var refused: Int?
-        var read = false
         for org in orgs.prefix(6) {
             let (body, http) = try await get("/api/organizations/\(org.uuid)/prepaid/credits", session: session)
             guard (200..<300).contains(http.statusCode), let root = body as? [String: Any] else {
                 refused = http.statusCode
                 continue
             }
-            read = true
-            credits += Self.credits(from: root, organization: orgs.count > 1 ? org.name : nil, now: now)
+            reading.organizations.append(org.name ?? "your Console organization")
+            reading.credits += Self.credits(from: root, now: now)
         }
-        if !read, let refused {
+        if reading.organizations.isEmpty, let refused {
             throw ProviderError.unauthorized("The Console didn't share its credits (HTTP \(refused)). Reading them takes the Admin or Billing role.")
         }
-        return credits
+        return reading
     }
 
     // MARK: Mapping (pure)
@@ -115,17 +116,15 @@ enum ConsoleCredits {
     /// The Billing page's Promotional credits table: `{"promo_tranches": [{"name", "granted_amount_minor_units",
     /// "remaining_amount_minor_units", "currency", "expires_at", "shown_expires_at"}]}`. Amounts are in cents, as
     /// the page reads them. Spent and expired credits are left out.
-    static func credits(from root: [String: Any], organization: String?, now: Date = .now) -> [ExpiringCredit] {
+    static func credits(from root: [String: Any], now: Date = .now) -> [ExpiringCredit] {
         (root.array("promo_tranches") ?? []).compactMap { tranche in
             guard let remaining = tranche.double("remaining_amount_minor_units"), remaining > 0 else { return nil }
             let expires = Dates.iso(tranche.string("shown_expires_at")) ?? Dates.iso(tranche.string("expires_at"))
             if let expires, expires <= now { return nil }
             let granted = tranche.double("granted_amount_minor_units").flatMap { $0 > 0 ? $0 / 100 : nil }
             let name = tranche.string("name")?.trimmingCharacters(in: .whitespaces)
-            let place = organization.map { "the Console organization “\($0)”" } ?? "your Console organization"
             return ExpiringCredit(label: name?.isEmpty == false ? name! : "API credits", remaining: remaining / 100, granted: granted,
-                                  expiresAt: expires, note: "For the Claude API, in \(place). Unused credit is lost when it expires.",
-                                  inConsole: true)
+                                  expiresAt: expires, inConsole: true)
         }
     }
 }
