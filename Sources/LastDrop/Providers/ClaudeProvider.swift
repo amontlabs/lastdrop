@@ -33,7 +33,8 @@ struct ClaudeProvider: UsageProvider {
             let (windows, credits) = Self.reading(from: cached.root)
             if lean { return UsageSnapshot(title: "Claude", plan: nil, windows: windows, credits: credits) }
             let creds = Self.storedCredentials(configDir: configDir).flatMap(Self.credentials(from:))
-            return await snapshot(windows: windows, credits: credits, creds: creds, grants: cached.root["cedar_ember"] as? [String: Any])
+            return await snapshot(windows: windows, credits: credits, expiring: Self.expiringCredits(from: cached.root), creds: creds,
+                                  grants: cached.root["cedar_ember"] as? [String: Any])
         }
         // Another process (or an earlier refresh) was told to back off: asking again only keeps the 429 going.
         if let until = SubagentUsage.blockedUntil(usageID) { throw ProviderError.rateLimited(Self.rateLimitedMessage(until: until)) }
@@ -47,24 +48,30 @@ struct ClaudeProvider: UsageProvider {
         // Read-only: Claude Code refreshes its own login, so an expired token just means "run claude".
         let expired = "Claude Code sign-in expired. Run `claude` to refresh it."
         if !creds.isUsable() { throw ProviderError.unauthorized(expired) }
-        let windows: [UsageWindow], credits: ExtraCredits?
+        let root: [String: Any]
         do {
-            (windows, credits) = try await Self.usage(accessToken: creds.accessToken, expired: expired)
+            root = try await Self.usage(accessToken: creds.accessToken, expired: expired)
         } catch let limited as UsageRateLimited {
             let until = SubagentUsage.recordBlock(usageID, retryAfter: limited.retryAfter)
             throw ProviderError.rateLimited(Self.rateLimitedMessage(until: until))
         }
         SubagentUsage.clearBlock(usageID)
+        let (windows, credits) = Self.reading(from: root)
         if lean { return UsageSnapshot(title: "Claude", plan: creds.plan, windows: windows, credits: credits) }
-        return await snapshot(windows: windows, credits: credits, creds: creds, grants: nil)
+        return await snapshot(windows: windows, credits: credits, expiring: Self.expiringCredits(from: root), creds: creds, grants: nil)
     }
 
     /// The app's snapshot: the reading plus the plan's name and the reset grants, each asked for at most once
-    /// an hour and only with a sign-in that works. `grants` is the `cedar_ember` block when the reading already
-    /// came with one, which saves that request.
-    private func snapshot(windows: [UsageWindow], credits: ExtraCredits?, creds: Credentials?, grants: [String: Any]?) async -> UsageSnapshot {
+    /// an hour and only with a sign-in that works, and the Console's API credits when the account has a Console
+    /// sign-in. `grants` is the `cedar_ember` block when the reading already came with one, which saves that request.
+    private func snapshot(windows: [UsageWindow], credits: ExtraCredits?, expiring: [ExpiringCredit], creds: Credentials?,
+                          grants: [String: Any]?) async -> UsageSnapshot {
         var snapshot = UsageSnapshot(title: "Claude", plan: creds?.plan, windows: windows)
         snapshot.credits = credits
+        let console = await ConsoleCredits.reading(accountKey: usageID)
+        snapshot.expiring = (expiring + (console?.credits ?? [])).sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
+        snapshot.consoleSignedIn = console != nil
+        snapshot.consoleProblem = console?.problem
         var grantList = Self.resetGrants(from: grants)
         if let creds {
             let token = creds.isUsable() ? creds.accessToken : nil
@@ -276,8 +283,8 @@ struct ClaudeProvider: UsageProvider {
         return account
     }
 
-    /// Usage of the account `accessToken` belongs to.
-    static func usage(accessToken: String, expired: String) async throws -> ([UsageWindow], ExtraCredits?) {
+    /// The usage answer for the account `accessToken` belongs to, as Anthropic sent it.
+    static func usage(accessToken: String, expired: String) async throws -> [String: Any] {
         let headers = ClaudeCodeHeaders.oauth(accessToken: accessToken)
         let (body, http) = try await HTTP.json(HTTP.request(usageURL, headers: headers))
         logFailure("usage", http)
@@ -289,7 +296,7 @@ struct ClaudeProvider: UsageProvider {
         }
         guard (200..<300).contains(http.statusCode) else { throw ProviderError.http(http.statusCode) }
         guard let root = body as? [String: Any] else { throw ProviderError.invalidResponse }
-        return reading(from: root)
+        return root
     }
 
     /// An answer that is an HTML page (Cloudflare's block or challenge) rather than the API's JSON.
@@ -325,6 +332,55 @@ struct ClaudeProvider: UsageProvider {
         let used = money(spend["used"]) ?? 0.0.formatted(.currency(code: "USD"))
         let amount = money(spend["limit"]).map { "\(used) of \($0)" } ?? money(spend["balance"]).map { "\($0) left" } ?? "\(used) used"
         return ExtraCredits(amount: amount, inUse: limitReached, detail: "Extra usage")
+    }
+
+    /// The credits that run out on a date, as Claude Code's `/usage` lists them: the one-time Claude Code and
+    /// Cowork credit (`cinder_cove`), a per-period credit (`wattle_ember`) and each promotion (`promo_credits`).
+    /// The Fable promotion (`model_promo_fable`) is left out, as Claude Code leaves it out.
+    static func expiringCredits(from root: [String: Any]) -> [ExpiringCredit] {
+        var out: [ExpiringCredit] = []
+        if let cove = root.dict("cinder_cove") {
+            out.append(ExpiringCredit(label: "Claude Code and Cowork credit", usedPercent: cove.double("utilization"),
+                                      expiresAt: Dates.iso(cove.string("resets_at")), note: "One-time credit."))
+        }
+        if let ember = root.dict("wattle_ember") {
+            var credit = promoCredit(ember, label: ember.string("label").flatMap { $0.isEmpty ? nil : $0 } ?? "Credit")
+            if let periods = periodsNote(ember) { credit.note = periods }
+            out.append(credit)
+        }
+        for promo in root.array("promo_credits") ?? [] where promo.string("program_id") != "model_promo_fable" {
+            guard let label = promo.string("label")?.trimmingCharacters(in: .whitespaces), !label.isEmpty else { continue }
+            var credit = promoCredit(promo, label: label)
+            credit.note = promo.string("terms_line")?.trimmingCharacters(in: .whitespaces).nilIfEmpty
+            out.append(credit)
+        }
+        return out
+    }
+
+    /// A dollar or percent credit with `resets_at`. It renews rather than ends when a later period follows that
+    /// date, as Claude Code words it ("Resets" or "Expires").
+    private static func promoCredit(_ block: [String: Any], label: String) -> ExpiringCredit {
+        let ends = Dates.iso(block.string("resets_at"))
+        let limit = block.double("limit_dollars")
+        let remaining = block.double("remaining_dollars") ?? limit.map { max($0 - (block.double("used_dollars") ?? 0), 0) }
+        let periods = block.array("periods") ?? []
+        let lastEnd = periods.count >= 2 ? Dates.iso(periods.last?.string("ends_at")) : nil
+        let renews = ends != nil && lastEnd != nil && ends! < lastEnd!
+        return ExpiringCredit(label: label, remaining: remaining, granted: limit, usedPercent: block.double("utilization"),
+                              expiresAt: ends, renews: renews)
+    }
+
+    /// "$50 of Fable usage for each of two periods: November 1 to November 15, and November 15 to November 30.
+    /// Unused credit doesn't carry over." Nil unless there are exactly two periods and a dollar amount.
+    private static func periodsNote(_ block: [String: Any]) -> String? {
+        let periods = block.array("periods") ?? []
+        guard periods.count == 2, let limit = block.double("limit_dollars"),
+              let start = Dates.iso(periods[0].string("starts_at")), let middle = Dates.iso(periods[0].string("ends_at")),
+              let end = Dates.iso(periods[1].string("ends_at")) else { return nil }
+        let models = block.string("covered_models_label")?.trimmingCharacters(in: .whitespaces).nilIfEmpty ?? "Fable"
+        func day(_ date: Date) -> String { date.formatted(.dateTime.month(.wide).day()) }
+        return "\(Format.dollars(limit)) of \(models) usage for each of two periods: \(day(start)) to \(day(middle)), "
+            + "and \(day(middle)) to \(day(end)). Unused credit doesn't carry over."
     }
 
     // MARK: Mapping (pure)
@@ -401,4 +457,8 @@ struct ClaudeProvider: UsageProvider {
             .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }?.dict("oauthAccount")
         return (account?.string("accountUuid"), account?.string("emailAddress"))
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

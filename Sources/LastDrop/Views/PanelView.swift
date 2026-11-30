@@ -234,6 +234,15 @@ private struct AccountRow: View {
             if let credits = info.state.snapshot?.credits {
                 CreditsLine(credits: credits).padding(.leading, 20)
             }
+            if !needsSignIn {
+                ForEach((info.state.snapshot?.expiring ?? []).filter { $0.isCurrent(now: now) }, id: \.self) { credit in
+                    ExpiringLine(credit: credit, now: now).padding(.leading, 20)
+                }
+                if let problem = info.state.snapshot?.consoleProblem {
+                    Text(problem == ConsoleCredits.expired ? "API credits: sign in to the Console again" : "API credits: the Console refused")
+                        .font(.caption2).foregroundStyle(.orange).padding(.leading, 20)
+                }
+            }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 7)
@@ -314,6 +323,45 @@ private struct CreditsLine: View {
     }
 }
 
+/// A credit that runs out: its name and what's left, then when it expires or renews.
+private struct ExpiringLine: View {
+    let credit: ExpiringCredit
+    let now: Date
+    /// The hover card spells out the date in full.
+    var full = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: "gift").foregroundStyle(.secondary)
+                Text(credit.label).foregroundStyle(.secondary).lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                Text(credit.amount).monospacedDigit().lineLimit(1)
+            }
+            .font(.caption)
+            if let when = Self.when(credit, now: now, full: full) {
+                Text(when).font(.caption2).foregroundStyle(soon ? Color.orange : Color.secondary.opacity(0.7)).padding(.leading, 18)
+            }
+        }
+    }
+
+    /// Less than three days left on a credit that won't come back.
+    private var soon: Bool {
+        guard !credit.renews, let expires = credit.expiresAt else { return false }
+        return expires.timeIntervalSince(now) < 3 * 86400
+    }
+
+    /// "Expires Dec 14, in 13d 4h", "Renews Dec 1, in 2d", or nil without a date.
+    static func when(_ credit: ExpiringCredit, now: Date, full: Bool = false) -> String? {
+        guard let date = credit.expiresAt else { return nil }
+        let day = full ? date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+                       : date.formatted(.dateTime.month(.abbreviated).day())
+        let left = date.timeIntervalSince(now)
+        let verb = credit.renews ? "Renews" : "Expires"
+        return left > 0 ? "\(verb) \(day), in \(Format.duration(left))" : "\(verb) \(day)"
+    }
+}
+
 /// "Session 91%", a thin bar of what's left, and when it resets.
 private struct CompactMeter: View {
     let window: UsageWindow
@@ -376,6 +424,21 @@ private struct AccountDetail: View {
                         CreditsLine(credits: credits)
                         Caption(credits.inUse ? "The limits are used up: this is what it runs on now." : "Spent once a limit is used up.")
                         if let detail = credits.detail { Caption(detail) }
+                    }
+                }
+                let expiring = snapshot.expiring.filter { $0.isCurrent(now: now) }
+                if !expiring.isEmpty || snapshot.consoleSignedIn {
+                    Divider()
+                    ForEach(expiring, id: \.self) { credit in
+                        VStack(alignment: .leading, spacing: 2) {
+                            ExpiringLine(credit: credit, now: now, full: true)
+                            if let note = credit.note { Caption(note) }
+                        }
+                    }
+                    if let problem = snapshot.consoleProblem {
+                        Text(problem).font(.caption).foregroundStyle(.orange)
+                    } else if snapshot.consoleSignedIn && !expiring.contains(where: \.inConsole) {
+                        Caption("No API credits in the Console right now.")
                     }
                 }
                 if !snapshot.keys.isEmpty {

@@ -195,6 +195,23 @@ extension AppModel {
         }
     }
 
+    /// Opens the Console sign-in for this Claude account, then reads its API credits at once.
+    func showConsoleCredits(_ info: AccountInfo) {
+        let account = info.account
+        ConsoleSignInWindow.present(accountKey: account.key, accountName: info.name) { [weak self] success in
+            guard let self, success else { return }
+            Task { await self.refresh([account]) }
+        }
+    }
+
+    /// Forgets the account's Console sign-in: its API credits stop showing.
+    func stopConsoleCredits(_ account: Account) {
+        Task {
+            await Task.detached { ConsoleCredits.signOut(accountKey: account.key) }.value
+            await refresh([account])
+        }
+    }
+
     /// Signs the account in again in the browser, with its address filled in, then reads it at once.
     func signInAgain(_ id: String) {
         let account = ClaudeAccount(id: id)

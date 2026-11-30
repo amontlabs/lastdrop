@@ -53,6 +53,11 @@ enum Entry {
                         print("  \(w.label): \(Format.left(w)), \(reset)")
                     }
                     if let c = s.credits { print("  Credits: \(c.amount)\(c.inUse ? " (in use)" : "")\(c.detail.map { ", \($0)" } ?? "")") }
+                    for e in s.expiring {
+                        let date = e.expiresAt.map { ", \(e.renews ? "renews" : "expires") \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+                        print("  \(e.label): \(e.amount)\(date)")
+                    }
+                    if let problem = s.consoleProblem { print("  API credits: \(problem)") }
                 } catch {
                     print("\(name): \(error.localizedDescription)")
                 }
