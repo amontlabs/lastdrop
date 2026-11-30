@@ -135,6 +135,12 @@ struct AccountsSections: View {
                     let again = info.email == nil ? "" : " again"
                     Button("Sign in\(again)") { model.signInAgain(info.account.key) }
                     Button("Sign in\(again) in Terminal") { model.signInInTerminal(info.account) }
+                    Divider()
+                    if info.state.snapshot?.consoleSignedIn == true {
+                        Button("Stop showing API credits") { model.stopConsoleCredits(info.account) }
+                    } else {
+                        Button("Show API credits…") { model.showConsoleCredits(info) }
+                    }
                 }
                 if model.canRemove(info.account) {
                     Divider()

@@ -70,6 +70,44 @@ struct ExtraCredits: Hashable, Sendable, Codable {
     var detail: String?
 }
 
+/// A credit that is lost when it expires: Claude's promotional and plan credits, and the Console's API credits
+/// that come with Max and Ultra each billing cycle.
+struct ExpiringCredit: Hashable, Sendable, Codable {
+    /// "API credits", "Claude Code and Cowork credit", or Anthropic's name for a promotion.
+    var label: String
+    /// Dollars left and dollars granted, when Anthropic gives them.
+    var remaining: Double?
+    var granted: Double?
+    /// 0-100, the share already used, when Anthropic gives only that.
+    var usedPercent: Double?
+    var expiresAt: Date?
+    /// The credit comes back in full on `expiresAt` (a promotion's next period) instead of ending.
+    var renews = false
+    /// What it covers or Anthropic's terms ("Unused credit doesn't carry over.").
+    var note: String?
+    /// Read from the Console (API credits), not from the subscription's usage.
+    var inConsole = false
+
+    /// 0-100, the share still there.
+    var remainingPercent: Double? {
+        if let remaining, let granted, granted > 0 { return min(max(remaining / granted * 100, 0), 100) }
+        return usedPercent.map { 100 - min(max($0, 0), 100) }
+    }
+
+    /// "$143.20 of $200.00 left", "$12.00 left", "60% left".
+    var amount: String {
+        if let remaining, let granted, granted > 0 { return "\(Format.dollars(remaining)) of \(Format.dollars(granted)) left" }
+        if let remaining { return "\(Format.dollars(remaining)) left" }
+        return remainingPercent.map { "\(Int($0.rounded()))% left" } ?? "Credit"
+    }
+
+    /// Still worth showing: not expired, and not known to be used up.
+    func isCurrent(now: Date = .now) -> Bool {
+        if !renews, let expiresAt, expiresAt <= now { return false }
+        return renews || (remainingPercent ?? 100) > 0
+    }
+}
+
 /// Everything a provider (or one account of a provider) reports in one refresh.
 struct UsageSnapshot: Hashable, Sendable, Codable {
     var title: String           // "Claude", "Codex", "Antigravity", "Z.ai", "OpenRouter"
@@ -81,6 +119,12 @@ struct UsageSnapshot: Hashable, Sendable, Codable {
     var menuBarText: String?
     var resets: LimitResets?
     var credits: ExtraCredits?
+    /// Credits that run out on a date, soonest first.
+    var expiring: [ExpiringCredit] = []
+    /// The account has a Console sign-in, so its API credits are read.
+    var consoleSignedIn = false
+    /// Why the Console's API credits couldn't be read ("Console sign-in expired…"); nil when they were.
+    var consoleProblem: String?
     var fetchedAt: Date = .now
 }
 
