@@ -75,7 +75,7 @@ final class ExpiringCreditsTests: LastDropTestCase {
             {"id": "spent", "granted_amount_minor_units": 1000, "remaining_amount_minor_units": 0, "expires_at": "2027-01-01T00:00:00Z"},
             {"id": "gone", "granted_amount_minor_units": 1000, "remaining_amount_minor_units": 300, "expires_at": "2026-11-01T00:00:00Z"}]}
         """)
-        let credits = ConsoleCredits.credits(from: root, organization: nil, now: now)
+        let credits = ConsoleCredits.credits(from: root, now: now)
         XCTAssertEqual(credits.map(\.label), ["Max plan API credits", "API credits"])
         XCTAssertEqual(credits[0].remaining, 143.2)
         XCTAssertEqual(credits[0].granted, 200)
@@ -83,7 +83,7 @@ final class ExpiringCreditsTests: LastDropTestCase {
         XCTAssertEqual(credits[0].expiresAt, Dates.iso("2026-12-13T23:59:59Z"))
         XCTAssertTrue(credits.allSatisfy(\.inConsole))
         XCTAssertNil(credits[1].expiresAt)
-        XCTAssertEqual(ConsoleCredits.credits(from: root, organization: "Mine", now: now)[0].note?.contains("“Mine”"), true)
+        XCTAssertTrue(credits.allSatisfy { $0.note == nil })
     }
 
     func testConsoleSessionItemIsPerAccount() {

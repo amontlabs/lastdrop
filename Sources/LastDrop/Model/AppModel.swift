@@ -444,8 +444,8 @@ final class AppModel {
             "claude.main": {
                 var s = UsageSnapshot(title: "Claude", plan: "Max 20x", windows: [w("Session", 81, 1.8), w("Weekly", 46, 92), w("Fable Weekly", 30, 92, resets: 3)])
                 s.consoleSignedIn = true
-                s.expiring = [ExpiringCredit(label: "API credits", remaining: 143.2, granted: 200, expiresAt: now.addingTimeInterval(13.5 * 86400),
-                                             note: "For the Claude API, in your Console organization. Unused credit is lost when it expires.", inConsole: true)]
+                s.expiring = [ExpiringCredit(label: "API credit (Max)", remaining: 143.2, granted: 200, expiresAt: now.addingTimeInterval(13.5 * 86400),
+                                             inConsole: true)]
                 return s
             }(),
             "claude.work": UsageSnapshot(title: "Claude", plan: "Team", windows: [w("Session", 12, 4.2), w("Weekly", 23, 121)]),

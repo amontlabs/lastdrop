@@ -71,6 +71,7 @@ struct ClaudeProvider: UsageProvider {
         let console = await ConsoleCredits.reading(accountKey: usageID)
         snapshot.expiring = (expiring + (console?.credits ?? [])).sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
         snapshot.consoleSignedIn = console != nil
+        snapshot.consoleOrganizations = console?.organizations ?? []
         snapshot.consoleProblem = console?.problem
         var grantList = Self.resetGrants(from: grants)
         if let creds {
